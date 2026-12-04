@@ -8,12 +8,16 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "cuda.jl"))
 include(joinpath(YGGDRASIL_DIR, "platforms", "mpi.jl"))
 
 name = "PaRSEC"
-version = v"4.0.2411"
+# A commit of PaRSEC's master branch, which reports itself as 4.1.0: master has no
+# release number, and a 4.1 release will be 4.1.YYMM. It has DTD fixes that 4.0.2411
+# lacks (ICLDisco/parsec#830 among them), builds with CUDA 13 and installs parsec_hwloc.h,
+# which the installed headers include.
+version = v"4.1.0"
 
 # Collection of sources required to complete build
 sources = [
     GitSource("https://github.com/ICLDisco/parsec.git",
-              "cdb2e7f5148b503e381eab110b77d9575540cbb9"),
+              "3bc02c28f7d2d311ee5761d3ea6e0742bf95973a"),
     DirectorySource("./bundled"),
 ]
 
@@ -22,15 +26,11 @@ script = raw"""
 cd ${WORKSPACE}/srcdir/parsec
 
 # Make parsec-ptgpp import optional when cross-compiling (we only need libparsec).
-atomic_patch -p1 ${WORKSPACE}/srcdir/patches/0002-fix-cmake-crosscompile-optional-ptgpp.patch
+atomic_patch -p1 ${WORKSPACE}/srcdir/patches/0001-fix-cmake-crosscompile-optional-ptgpp.patch
 
-# Fix parsec_param_enable_mpi_overtake declared only under #if defined() but
-# used in the #else branch too.
-atomic_patch -p1 ${WORKSPACE}/srcdir/patches/0001-fix-mpi-overtake-undeclared.patch
-
-# Fix cudaDeviceProp fields removed in CUDA 13.0 (clockRate, computeMode,
-# memoryClockRate). Guard with CUDART_VERSION < 13000.
-atomic_patch -p1 ${WORKSPACE}/srcdir/patches/0003-fix-cuda13-removed-devprop-fields.patch
+# Without parsec-ptgpp, apply.jdf is not compiled, so its generated apply.h does not exist;
+# master lists it for installation a second time outside `if(TARGET parsec-ptgpp)`.
+atomic_patch -p1 ${WORKSPACE}/srcdir/patches/0002-install-apply-h-only-with-ptgpp.patch
 
 # Detect the MPI implementation to give cmake's FindMPI a reliable hint.
 # cmake cannot run the mpicc wrapper during cross-compilation, so we pass
@@ -78,6 +78,12 @@ else
     )
 fi
 
+# PaRSEC's check for lock-free C11 128-bit atomics runs a program, which cannot be done
+# when cross-compiling; report it as failed, so PaRSEC uses the __sync builtins it checks
+# by compiling only, as it already does on the targets where its C11 checks fail (GCC 9).
+# CMAKE_DISABLE_FIND_PACKAGE_LibXml2 skips tools/aggregator_visu (parsec-reader), which is
+# not installed, would link the sysroot's libxml2, and does not compile with musl, whose
+# <limits.h> defines PAGE_SIZE.
 cmake -B build \
     -DCMAKE_INSTALL_PREFIX=${prefix} \
     -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TARGET_TOOLCHAIN} \
@@ -90,6 +96,9 @@ cmake -B build \
     -DBUILD_TOOLS=OFF \
     -DSUPPORT_FORTRAN=OFF \
     -DBUILD_TESTING=OFF \
+    -DCMAKE_DISABLE_FIND_PACKAGE_LibXml2=ON \
+    -DPARSEC_ATOMIC_USE_C11_128_EXITCODE=1 \
+    -DPARSEC_ATOMIC_USE_C11_128_EXITCODE__TRYRUN_OUTPUT="" \
     -DMPI_C_LIBRARIES="${MPI_LIB_FILE}" \
     -DMPI_CXX_LIBRARIES="${MPI_LIB_FILE}" \
     -DMPI_C_INCLUDE_PATH="${prefix}/include" \
@@ -135,6 +144,14 @@ filter!(p -> arch(p) == "x86_64", cuda_platforms)
 # (e.g. mpitrampoline is excluded from musl targets).
 mpi_cpu_platforms, mpi_cpu_deps   = MPI.augment_platforms(cpu_platforms)
 mpi_cuda_platforms, mpi_cuda_deps = MPI.augment_platforms(cuda_platforms)
+
+# PaRSEC's MPI communication engine uses MPI constants in `case` labels and static
+# initializers, and MPItrampoline's MPI constants are not compile-time constants (as for
+# Y/yaxt and Y/YAC), so no MPItrampoline builds.
+for (ps, ds) in ((mpi_cpu_platforms, mpi_cpu_deps), (mpi_cuda_platforms, mpi_cuda_deps))
+    filter!(p -> p["mpi"] != "mpitrampoline", ps)
+    filter!(d -> d.pkg.name != "MPItrampoline_jll", ds)
+end
 
 all_platforms = [mpi_cpu_platforms; mpi_cuda_platforms]
 
@@ -184,10 +201,19 @@ for platform in all_platforms
         platform_script = script
     end
 
+    # MPICH and MPIABI require Hwloc, which requires XML2. XML2_jll 2.15.5 and later (built
+    # with BinaryBuilder2) reference musl 1.2 time64 symbols (`__stat_time64` etc.) on 32-bit
+    # musl, which our musl sysroot lacks, so CMake's MPI test link fails. Build against the
+    # previous XML2 instead, as H/HDF5 and P/P4est do.
+    if Sys.islinux(platform) && libc(platform) == "musl" && nbits(platform) == 32
+        push!(deps, BuildDependency(PackageSpec(; name="XML2_jll", version=v"2.15.4+0")))
+    end
+
+    # julia_compat 1.10: MPI.augment_platforms adds MPICH_jll 5, which requires Julia 1.10.
     build_tarballs(ARGS, name, version, sources, platform_script, [platform],
                    products, deps;
                    augment_platform_block,
-                   julia_compat="1.6",
+                   julia_compat="1.10",
                    preferred_gcc_version=v"9",
                    lazy_artifacts=true)
 end

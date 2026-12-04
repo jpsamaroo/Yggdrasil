@@ -1,6 +1,8 @@
---- a/CMakeLists.txt	2024-11-19 07:02:59.000000000 -0700
-+++ b/CMakeLists.txt	2026-05-06 20:26:56.964639401 -0700
-@@ -902,48 +902,17 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3a150cf64..67d47b95b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1059,48 +1059,17 @@ mark_as_advanced(PARSEC_SCOREP_INCLUDE_DIR PARSEC_SCOREP_CONFIG)
  #
  add_subdirectory(tools)
  if(CMAKE_CROSSCOMPILING)

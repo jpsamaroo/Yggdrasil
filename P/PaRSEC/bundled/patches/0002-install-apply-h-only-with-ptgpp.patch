@@ -1,0 +1,15 @@
+diff --git a/parsec/data_dist/matrix/CMakeLists.txt b/parsec/data_dist/matrix/CMakeLists.txt
+index 13e1eca59..df3e21021 100644
+--- a/parsec/data_dist/matrix/CMakeLists.txt
++++ b/parsec/data_dist/matrix/CMakeLists.txt
+@@ -53,10 +53,6 @@ set_property(TARGET parsec
+                                      data_dist/matrix/two_dim_tabular.h
+                                      data_dist/matrix/grid_2Dcyclic.h
+                                      data_dist/matrix/subtile.h)
+-set_property(TARGET parsec
+-             APPEND PROPERTY
+-                    PRIVATE_HEADER_H data_dist/matrix/apply.h)
+-
+ # Install the deprecated headers.
+ set_property(TARGET parsec
+              APPEND PROPERTY
